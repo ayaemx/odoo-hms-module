@@ -12,7 +12,7 @@ class HmsPatient(models.Model):
     first_name = fields.Char(required=True)
     last_name = fields.Char(required=True)
     full_name = fields.Char(compute='_compute_full_name', store=True)
-    email = fields.Char(string='Email', required=True)  # NEW FIELD
+    email = fields.Char(string='Email', required=True)
     birth_date = fields.Date(required=True)
     age = fields.Integer(compute='_compute_age', store=True)
     blood_type = fields.Selection([
@@ -50,7 +50,6 @@ class HmsPatient(models.Model):
                 if not re.match(email_pattern, record.email):
                     raise ValidationError("Please enter a valid email address.")
 
-    # ... (keep all your existing methods unchanged)
     @api.depends('first_name', 'last_name')
     def _compute_full_name(self):
         for rec in self:
@@ -115,14 +114,14 @@ class HmsPatient(models.Model):
             rec.state = 'undetermined'
 
     def write(self, vals):
-        for rec in self:
-            old_state = rec.state
-            result = super().write(vals)
-            if 'state' in vals and vals['state'] != old_state:
-                rec.env['hms.patient.log'].create({
-                    'patient_id': rec.id,
-                    'description': f"State changed to {vals['state']}",
-                    'created_by': rec.env.user.id,
-                    'date': fields.Datetime.now(),
-                })
-            return result
+        # Read the old states before writing. Writing inside the loop changed every record
+        # on the first pass, so a bulk update logged only the first patient.
+        changed = self.filtered(lambda rec: rec.state != vals['state']) if 'state' in vals else self.browse()
+        result = super().write(vals)
+        self.env['hms.patient.log'].create([{
+            'patient_id': rec.id,
+            'description': f"State changed to {vals['state']}",
+            'created_by': self.env.user.id,
+            'date': fields.Datetime.now(),
+        } for rec in changed])
+        return result
